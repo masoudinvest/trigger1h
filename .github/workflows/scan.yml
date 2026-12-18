@@ -19,4 +19,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          KAVENEGAR_API_KEY: ${{ secrets.KAVENEGAR_API_KEY }}
+          SMS_RECEPTOR: ${{ secrets.SMS_RECEPTOR }}
+          SMS_SENDER: ${{ secrets.SMS_SENDER }}
         run: python scanner.py --once --telegram
