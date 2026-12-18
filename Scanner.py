@@ -31,7 +31,7 @@ COIN_LIST = [
     "AVAXUSDT","DOTUSDT","TRXUSDT","LTCUSDT","BCHUSDT","NEARUSDT","ATOMUSDT",
     "ARBUSDT","OPUSDT","SUIUSDT","APTUSDT","INJUSDT","SEIUSDT","TIAUSDT",
     "WLDUSDT","FETUSDT","RENDERUSDT","GRASSUSDT","HYPEUSDT","BNBUSDT",
-    "1000PEPEUSDT","1000BONKUSDT","SHIB1000USDT","JUPUSDT","ONDOUSDT",
+    "PEPEUSDT","BONKUSDT","SHIBUSDT","JUPUSDT","ONDOUSDT",
     "AAVEUSDT","UNIUSDT","FILUSDT","ETCUSDT","XLMUSDT","MNTUSDT",
 ]
 
@@ -45,15 +45,146 @@ def get_json(url, params=None, timeout=20):
         raise RuntimeError(f"Bybit error: {j}")
     return j["result"]
 
+def _base_of(symbol):
+    if symbol.endswith("USDT"):
+        return symbol[:-4]
+    return symbol
+
+
+def _try_binance_vision(symbol, hourly):
+    try:
+        r = requests.get("https://data-api.binance.vision/api/v3/klines",
+                         params={"symbol": symbol, "interval": "1h" if hourly else "1d", "limit": 200},
+                         headers=HEADERS, timeout=20)
+        if r.status_code != 200:
+            return None
+        out = []
+        for c in r.json():
+            out.append({"start": int(c[0]), "open": float(c[1]), "high": float(c[2]),
+                        "low": float(c[3]), "close": float(c[4]), "vol": float(c[5])})
+        return out or None
+    except Exception:
+        return None
+
+def _try_kraken(base, hourly):
+    cands = []
+    if base == "BTC":
+        cands += ["XBTUSDT", "XBTUSD", "BTCUSDT", "BTCUSD"]
+    elif base == "DOGE":
+        cands += ["XDGUSDT", "DOGEUSDT", "XDGUSD", "DOGEUSD"]
+    cands += [f"{base}USDT", f"{base}USD"]
+    interval = 60 if hourly else 1440
+    for pair in cands:
+        try:
+            r = requests.get("https://api.kraken.com/0/public/OHLC",
+                             params={"pair": pair, "interval": interval},
+                             headers=HEADERS, timeout=20)
+            j = r.json()
+            if j.get("error"):
+                continue
+            res = j.get("result") or {}
+            lst = next(iter(res.values()), []) if res else []
+            out = []
+            for c in lst:  # [time, open, high, low, close, vwap, volume, count]
+                out.append({"start": int(c[0]), "open": float(c[1]), "high": float(c[2]),
+                            "low": float(c[3]), "close": float(c[4]), "vol": float(c[6])})
+            out.sort(key=lambda x: x["start"])
+            if out:
+                return out
+        except Exception:
+            continue
+    return None
+
+def _try_coinbase(base, hourly):
+    try:
+        gran = 3600 if hourly else 86400
+        prod = f"{base}-USD"
+        r = requests.get(f"https://api.exchange.coinbase.com/products/{prod}/candles",
+                         params={"granularity": gran}, headers=HEADERS, timeout=20)
+        if r.status_code != 200:
+            return None
+        out = []
+        for c in r.json():  # [time, low, high, open, close, volume]
+            out.append({"start": int(c[0]), "open": float(c[3]), "high": float(c[2]),
+                        "low": float(c[1]), "close": float(c[4]), "vol": float(c[5])})
+        out.sort(key=lambda x: x["start"])
+        return out or None
+    except Exception:
+        return None
+
+def _try_gate(base, hourly):
+    try:
+        pair = f"{base}_USDT"
+        r = requests.get("https://api.gateio.ws/api/v4/spot/candlesticks",
+                         params={"interval": "1h" if hourly else "1d",
+                                 "currency_pair": pair, "limit": 200 if hourly else 100},
+                         headers=HEADERS, timeout=20)
+        if r.status_code != 200:
+            return None
+        out = []
+        for c in r.json():  # [time, quote_vol, close, high, low, open, base_vol, finished]
+            out.append({"start": int(c[0]) * 1000, "open": float(c[5]), "high": float(c[3]),
+                        "low": float(c[4]), "close": float(c[2]), "vol": float(c[6])})
+        out.sort(key=lambda x: x["start"])
+        return out or None
+    except Exception:
+        return None
+
+def _try_binanceus(symbol, hourly):
+    try:
+        r = requests.get("https://api.binance.us/api/v3/klines",
+                         params={"symbol": symbol, "interval": "1h" if hourly else "1d", "limit": 200},
+                         headers=HEADERS, timeout=20)
+        if r.status_code != 200:
+            return None
+        out = []
+        for c in r.json():
+            out.append({"start": int(c[0]), "open": float(c[1]), "high": float(c[2]),
+                        "low": float(c[3]), "close": float(c[4]), "vol": float(c[5])})
+        return out or None
+    except Exception:
+        return None
+
+def _try_bybit(symbol, hourly):
+    try:
+        res = get_json(f"{BASE}/v5/market/kline",
+                       {"category": "linear", "symbol": symbol,
+                        "interval": "60" if hourly else "D", "limit": 200})
+        lst = sorted(res.get("list", []), key=lambda c: int(c[0]))
+        out = []
+        for c in lst:
+            out.append({"start": int(c[0]), "open": float(c[1]), "high": float(c[2]),
+                        "low": float(c[3]), "close": float(c[4]), "vol": float(c[5])})
+        return out or None
+    except Exception:
+        return None
+
 def get_klines(symbol, interval="60", limit=200):
-    res = get_json(f"{BASE}/v5/market/kline",
-                   {"category":"linear","symbol":symbol,"interval":interval,"limit":limit})
-    lst = sorted(res.get("list", []), key=lambda c: int(c[0]))
-    out = []
-    for c in lst:
-        out.append({"start":int(c[0]),"open":float(c[1]),"high":float(c[2]),
-                    "low":float(c[3]),"close":float(c[4]),"vol":float(c[5])})
-    return out
+    """Multi-source candles. Order: Kraken -> Coinbase -> Gate -> BinanceUS -> Bybit.
+    Kraken/Coinbase work from US GitHub runners; Bybit is blocked there (403)."""
+    hourly = (str(interval) == "60")
+    base = _base_of(symbol)
+    need = 150 if hourly else 50
+    sources = [
+        ("binance_vision", lambda: _try_binance_vision(symbol, hourly)),
+        ("kraken", lambda: _try_kraken(base, hourly)),
+        ("coinbase", lambda: _try_coinbase(base, hourly)),
+        ("gate", lambda: _try_gate(base, hourly)),
+        ("binanceus", lambda: _try_binanceus(symbol, hourly)),
+        ("bybit", lambda: _try_bybit(symbol, hourly)),
+    ]
+    for name, fn in sources:
+        try:
+            out = fn()
+        except Exception:
+            out = None
+        if not out or len(out) < need:
+            continue
+        if hourly and sum(c["vol"] for c in out[-20:]) <= 0:
+            continue  # stale / zero-volume source, skip
+        print(f"  [{symbol}] source={name} candles={len(out)}")
+        return out[-limit:] if len(out) > limit else out
+    raise RuntimeError(f"no data source worked for {symbol}")
 
 def sma(vals, n):
     if len(vals) < n: return None
