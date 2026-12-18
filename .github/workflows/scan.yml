@@ -22,4 +22,6 @@ jobs:
           KAVENEGAR_API_KEY: ${{ secrets.KAVENEGAR_API_KEY }}
           SMS_RECEPTOR: ${{ secrets.SMS_RECEPTOR }}
           SMS_SENDER: ${{ secrets.SMS_SENDER }}
-        run: python scanner.py --once --telegram
+          BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
+          BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
+        run: python Trigger.py --once --telegram
